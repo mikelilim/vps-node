@@ -154,8 +154,16 @@ register_warp() {
     fi
 }
 
+validate_config() {
+    local out
+    out=$(docker run --rm -v "$DIR:$DIR" "$IMAGE" xray run -test -c "$1" 2>&1) && return 0
+    printf '%s\n' "$out" | tail -n 3 >&2
+    return 1
+}
+
 write_config() {
-    local tmp="$CONFIG.new"
+    # Xray picks the config format from the file extension, so the temp file must end in .json.
+    local tmp="$DIR/config.new.json"
     jq -n \
         --arg uuid "$UUID" --arg priv "$PRIVATE_KEY" --arg sid "$SHORT_ID" --arg sni "$SNI" --argjson port "$PORT" \
         --arg warp "$WARP" --arg wpriv "$WARP_PRIVATE_KEY" --arg wpeer "$WARP_PEER_KEY" \
@@ -189,7 +197,7 @@ write_config() {
           ] else [] end)}
         }' >"$tmp"
     chmod 600 "$tmp"
-    if ! docker run --rm -v "$DIR:$DIR" "$IMAGE" xray run -test -c "$tmp" >/dev/null; then
+    if ! validate_config "$tmp"; then
         rm -f "$tmp"
         die "新配置未通过 Xray 校验，已保留原配置"
     fi
@@ -305,8 +313,7 @@ cmd_update() {
     [[ -f $CONFIG ]] || die "还没有安装"
     log "更新 $IMAGE ..."
     docker pull -q "$IMAGE" >/dev/null
-    docker run --rm -v "$DIR:$DIR" "$IMAGE" xray run -test -c "$CONFIG" >/dev/null ||
-        die "新版内核不接受当前配置，未重启容器"
+    validate_config "$CONFIG" || die "新版内核不接受当前配置，未重启容器"
     start_container
     log "已更新到 Xray $(docker exec "$CONTAINER" xray version 2>/dev/null | head -n1 | awk '{print $2}')"
 }
